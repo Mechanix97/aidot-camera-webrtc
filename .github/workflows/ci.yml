@@ -16,7 +16,10 @@ jobs:
           python-version: "3.12"
 
       - name: Byte-compile
-        run: python -m compileall -q main.py aidot tools
+        run: python -m compileall -q main.py main_lib.py aidot camrec tools tests
+
+      - name: Unit tests
+        run: python -m unittest discover -s tests -v
 
       - name: Lint
         run: |
@@ -25,3 +28,6 @@ jobs:
 
       - name: Docker build
         run: docker build -t aidot-webrtc:ci .
+
+      - name: Docker build (python-aidot-cameras image)
+        run: docker build -f Dockerfile.lib -t aidot-webrtc:lib-ci .
