@@ -21,6 +21,7 @@ from datetime import datetime, timedelta, timezone
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from camrec.dvr import concat_day, pending_days, prune_old, prune_orphans  # noqa: E402,E501
+from camrec import health  # noqa: E402
 from camrec.rtsp_dvr import RtspSegmentRecorder, RtspSnapshotter  # noqa: E402
 
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"),
@@ -87,13 +88,14 @@ async def index_loop(recorders, period=2):
 async def status_loop(link, recorders, period=60):
     """One line a minute: what each camera's stream is doing, whether its
     recorder is running, and this process's open fds -- the leak the old
-    pipeline had would show here first."""
+    pipeline had would show here first. Also refreshes the health file the
+    Docker healthcheck reads (camrec/health.py), starting right away."""
     while True:
-        await asyncio.sleep(period)
         try:
             _log_status(link, recorders)
         except Exception as ex:
             log.warning("status: %s", ex)
+        await asyncio.sleep(period)
 
 
 def _log_status(link, recorders):
@@ -105,6 +107,7 @@ def _log_status(link, recorders):
     except OSError:
         fds = -1
     log.info("status: streams=%s recorders(state/runs)=%s fds=%d", states, rec, fds)
+    health.write(states, {r.name: round(r.down_for()) for r in recorders})
 
 
 async def retention_loop(record_dir, retention_days):
