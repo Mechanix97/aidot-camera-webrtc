@@ -24,6 +24,13 @@ services:
       # one consolidated mp4 per camera per day (DAILY_DIR=/daily)
       - /mnt/data/aidot-daily:/daily
     restart: unless-stopped
+    # Headroom over the default 1024 fds, which a socket leak (TURN, see
+    # aidot/stream.py) once exhausted, failing everything with EMFILE.
+    ulimits:
+      nofile: 65536
+    # A cap so a future leak gets this container killed and restarted
+    # instead of pushing the whole host into swap. Normal use is well under.
+    mem_limit: 1g
 
   # Live view: aidot-webrtc re-publishes each camera to RTSP (RTSP_BASE in
   # .env), mediamtx fans that out as HLS/WebRTC for browsers to watch.

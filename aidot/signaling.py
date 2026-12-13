@@ -102,6 +102,16 @@ class Signaling:
         }
         return pid
 
+    def end_session(self, peerid):
+        """Forget a session once its peer connection is closed.
+
+        Late messages for it are then ignored by _on_message, which already
+        drops anything whose peerid it does not know.
+        """
+        sess = self.sessions.pop(peerid, None)
+        if sess and not sess["answer"].done():
+            sess["answer"].cancel()
+
     def send_offer(self, device_id, peerid, sdp, ice_server_list=None):
         payload = {
             "wPayload": {"peerid": peerid,
