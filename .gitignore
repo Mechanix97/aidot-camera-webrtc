@@ -2,3 +2,4 @@ captures/
 .env
 __pycache__/
 *.pyc
+.env.test

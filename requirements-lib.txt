@@ -1,0 +1,4 @@
+# Pinned exactly: python-aidot-cameras ships several releases a week. Upgrade
+# on purpose, after reading its CHANGELOG.
+python-aidot-cameras[webrtc]==1.5.9
+aiohttp>=3.9

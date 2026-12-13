@@ -1,0 +1,37 @@
+# Test stack for the python-aidot-cameras migration. Runs beside production
+# and touches none of it: its own container, its own mediamtx paths (with
+# RTSP_PATH_SUFFIX), its own recording and snapshot directories.
+#
+#   docker compose -f docker-compose.test.yml up -d --build
+#
+# With AIDOT_LINK=0 and no suffix it only records and snapshots the streams
+# production already publishes -- the recorder side, tested with no camera.
+name: aidot-lib-test
+
+services:
+  aidot-lib-test:
+    build:
+      context: .
+      dockerfile: Dockerfile.lib
+    image: aidot-webrtc:lib-test
+    container_name: aidot-lib-test
+    user: "1000:1000"
+    # same reason as production: the ICE candidates must be the LAN ones
+    network_mode: host
+    env_file:
+      - .env.test
+    volumes:
+      - /mnt/data/aidot-test:/rec
+      - /mnt/data/aidot-test-daily:/daily
+      - /mnt/data/aidot-test-snap:/snap
+      # login cache (AIDOT_TOKEN_FILE=/state/token.json)
+      - /mnt/data/aidot-test-state:/state
+    ulimits:
+      nofile: 65536
+    mem_limit: 512m
+    restart: "no"
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"

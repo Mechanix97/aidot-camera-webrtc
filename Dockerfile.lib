@@ -1,0 +1,18 @@
+# aidot-webrtc on python-aidot-cameras (see main_lib.py). The library brings
+# its own aiortc; ffmpeg is still needed to record and snapshot from mediamtx.
+FROM python:3.12-slim
+
+# Segment names (ffmpeg -strftime) and the nightly day boundary are local time.
+ENV TZ=America/Argentina/Buenos_Aires
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg tzdata \
+    && ln -snf /usr/share/zoneinfo/$TZ /etc/localtime && echo $TZ > /etc/timezone \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+COPY requirements-lib.txt .
+RUN pip install --no-cache-dir -r requirements-lib.txt
+
+COPY aidot/__init__.py aidot/dvr.py aidot/rtsp_dvr.py aidot/link.py ./aidot/
+COPY main_lib.py .
+
+CMD ["python", "-u", "main_lib.py"]
