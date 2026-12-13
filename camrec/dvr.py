@@ -32,6 +32,41 @@ def prune_old(root, retention_days):
     return removed
 
 
+def prune_orphans(root, retention_days):
+    """Delete the sidecars prune_old leaves behind once their video is gone,
+    if older than `retention_days`:
+
+      .session-<epoch>.json  a recorder index none of whose segments exist
+      <day>.json             a daily timeline whose <day>.mp4 is gone
+      .concat-*.txt, *.tmp   leftovers of a consolidation or write cut short
+
+    Never touches a sidecar whose video is still there: Vigilante reads them.
+    """
+    cutoff = time.time() - retention_days * 86400
+    removed = 0
+    for dirpath, _, files in os.walk(root):
+        present = set(files)
+        for f in files:
+            p = os.path.join(dirpath, f)
+            try:
+                if os.path.getmtime(p) >= cutoff:
+                    continue
+                if f.startswith(".session-") and f.endswith(".json"):
+                    with open(p) as fh:
+                        segs = json.load(fh).get("segments") or []
+                    orphan = not any(s in present for s in segs)
+                elif len(f) == 13 and f.endswith(".json") and f[:8].isdigit():
+                    orphan = f[:8] + ".mp4" not in present
+                else:
+                    orphan = f.startswith(".concat-") or f.endswith(".tmp")
+                if orphan:
+                    os.remove(p)
+                    removed += 1
+            except (OSError, ValueError, AttributeError):
+                pass
+    return removed
+
+
 def pending_days(seg_dir, before):
     """YYYYMMDD days earlier than `before` that still have segments in some
     camera directory under `seg_dir` -- days the nightly pass never stitched

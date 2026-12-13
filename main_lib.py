@@ -20,7 +20,7 @@ from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from camrec.dvr import concat_day, pending_days, prune_old  # noqa: E402
+from camrec.dvr import concat_day, pending_days, prune_old, prune_orphans  # noqa: E402,E501
 from camrec.rtsp_dvr import RtspSegmentRecorder, RtspSnapshotter  # noqa: E402
 
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"),
@@ -111,6 +111,8 @@ async def retention_loop(record_dir, retention_days):
     while True:
         try:
             n = await loop.run_in_executor(None, prune_old, record_dir, retention_days)
+            n += await loop.run_in_executor(None, prune_orphans, record_dir,
+                                            retention_days)
             if n:
                 log.info("retention: removed %d files older than %dd in %s",
                          n, retention_days, record_dir)
@@ -158,6 +160,8 @@ async def daily_loop(seg_dir, daily_dir, retention_days):
                 await loop.run_in_executor(None, concat_day, seg_dir,
                                            daily_dir, day, False)
             n = await loop.run_in_executor(None, prune_old, daily_dir, retention_days)
+            n += await loop.run_in_executor(None, prune_orphans, daily_dir,
+                                            retention_days)
             if n:
                 log.info("daily retention: removed %d files older than %dd", n,
                          retention_days)
