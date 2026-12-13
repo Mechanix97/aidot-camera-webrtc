@@ -37,14 +37,37 @@ def env(k, default=None, required=False):
     return v
 
 
-def parse_cameras():
+def env_num(k, default, cast=int, minimum=None):
+    """A numeric setting, or exit naming the variable -- a typo in .env should
+    say which line, not end in a bare ValueError traceback."""
+    raw = env(k, str(default))
+    try:
+        v = cast(raw)
+    except ValueError:
+        sys.exit(f"{k}={raw!r} is not a valid {cast.__name__}")
+    if minimum is not None and v < minimum:
+        sys.exit(f"{k}={v} is below the minimum of {minimum}")
+    return v
+
+
+def parse_cameras(spec=None):
     """CAMERAS='frente=<deviceId>:/snap/cam0,patio=<deviceId>:/snap/cam1'
     (same format as main.py; the path is where now.png goes, optional)."""
-    out = []
-    for part in filter(None, (p.strip() for p in env("CAMERAS", "").split(","))):
-        name, rest = part.split("=", 1)
+    out, seen = [], set()
+    spec = env("CAMERAS", "") if spec is None else spec
+    for part in filter(None, (p.strip() for p in spec.split(","))):
+        name, sep, rest = part.partition("=")
         did, _, path = rest.partition(":")
-        out.append({"name": name, "device_id": did, "path": path or None})
+        name, did = name.strip(), did.strip()
+        if not sep or not name or not did:
+            sys.exit(f"CAMERAS entry {part!r} is not name=<deviceId>[:<path>]")
+        if not name.replace("-", "").replace("_", "").isalnum():
+            sys.exit(f"CAMERAS name {name!r}: letters, digits, - and _ only "
+                     "(it becomes a directory and a stream path)")
+        if name in seen:
+            sys.exit(f"CAMERAS lists {name!r} twice")
+        seen.add(name)
+        out.append({"name": name, "device_id": did, "path": path.strip() or None})
     return out
 
 
@@ -131,6 +154,9 @@ async def main():
     record_dir = env("RECORD_DIR")
     daily_dir = env("DAILY_DIR")
     use_link = env("AIDOT_LINK", "1") == "1"
+    snap_interval = env_num("SNAPSHOT_INTERVAL", 5, float, minimum=0)
+    if daily_dir and not record_dir:
+        sys.exit("DAILY_DIR needs RECORD_DIR: there is nothing to consolidate")
 
     tasks, recorders, link, http = [], [], None, None
     if use_link:
@@ -151,21 +177,21 @@ async def main():
         url = f"{rtsp_base}/{cam['name']}{suffix}"
         if record_dir:
             r = RtspSegmentRecorder(cam["name"], url, os.path.join(record_dir, cam["name"]),
-                                    segment_seconds=int(env("SEGMENT_SECONDS", "600")))
+                                    segment_seconds=env_num("SEGMENT_SECONDS", 600, minimum=10))
             recorders.append(r)
             tasks.append(asyncio.ensure_future(r.run()))
-        if cam["path"] and float(env("SNAPSHOT_INTERVAL", "5")) > 0:
+        if cam["path"] and snap_interval > 0:
             s = RtspSnapshotter(cam["name"], url, cam["path"],
-                                interval=float(env("SNAPSHOT_INTERVAL", "5")))
+                                interval=snap_interval)
             tasks.append(asyncio.ensure_future(s.run()))
 
     if recorders:
         tasks.append(asyncio.ensure_future(index_loop(recorders)))
         tasks.append(asyncio.ensure_future(
-            retention_loop(record_dir, int(env("RETENTION_DAYS", "3")))))
+            retention_loop(record_dir, env_num("RETENTION_DAYS", 3, minimum=1))))
         if daily_dir:
             tasks.append(asyncio.ensure_future(daily_loop(
-                record_dir, daily_dir, int(env("DAILY_RETENTION_DAYS", "15")))))
+                record_dir, daily_dir, env_num("DAILY_RETENTION_DAYS", 15, minimum=1))))
     tasks.append(asyncio.ensure_future(status_loop(link, recorders)))
 
     # docker stop sends SIGTERM: end the tasks so each ffmpeg is stopped
