@@ -32,6 +32,27 @@ def prune_old(root, retention_days):
     return removed
 
 
+def pending_days(seg_dir, before):
+    """YYYYMMDD days earlier than `before` that still have segments in some
+    camera directory under `seg_dir` -- days the nightly pass never stitched
+    (the process was down at that hour, or the stitch failed)."""
+    days = set()
+    try:
+        cams = os.listdir(seg_dir)
+    except OSError:
+        return []
+    for cam in cams:
+        camdir = os.path.join(seg_dir, cam)
+        if not os.path.isdir(camdir):
+            continue
+        for f in os.listdir(camdir):
+            day = f[:8]
+            if f.endswith(".mp4") and len(f) > 9 and f[8] == "-" and day.isdigit():
+                if day < before:
+                    days.add(day)
+    return sorted(days)
+
+
 def _probe_duration(path):
     """Seconds of media in `path`, or 0.0 if ffprobe can't tell."""
     try:
@@ -204,7 +225,7 @@ def build_breaks(camdir, segnames, probe=None):
     return breaks
 
 
-def concat_day(seg_dir, daily_dir, day):
+def concat_day(seg_dir, daily_dir, day, overwrite=True):
     """Stitch one day's segments into daily_dir/<cam>/<day>.mp4 per camera.
 
     `day` is a YYYYMMDD string; segments are `<day>-*.mp4`. Tries ffmpeg's
@@ -224,6 +245,14 @@ def concat_day(seg_dir, daily_dir, day):
             and os.path.getsize(os.path.join(camdir, f)) > 4096  # skip empty stubs
         )
         if not segs:
+            continue
+
+        if not overwrite and os.path.exists(
+                os.path.join(daily_dir, cam, f"{day}.mp4")):
+            # a straggler segment of a day already stitched: stitching it
+            # alone would replace the whole day with those few minutes
+            log.warning("[%s] %s is already consolidated; leaving %d stray "
+                        "segment(s) for retention", cam, day, len(segs))
             continue
 
         os.makedirs(os.path.join(daily_dir, cam), exist_ok=True)

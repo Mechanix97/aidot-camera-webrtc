@@ -20,7 +20,7 @@ from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from camrec.dvr import concat_day, prune_old  # noqa: E402
+from camrec.dvr import concat_day, pending_days, prune_old  # noqa: E402
 from camrec.rtsp_dvr import RtspSegmentRecorder, RtspSnapshotter  # noqa: E402
 
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"),
@@ -119,24 +119,44 @@ async def retention_loop(record_dir, retention_days):
         await asyncio.sleep(3600)
 
 
+CONSOLIDATE_AT = (0, 15)
+
+
 async def daily_loop(seg_dir, daily_dir, retention_days):
-    """Just after midnight, stitch yesterday's segments into one file per
-    camera. In an executor: it runs ffmpeg for minutes, and on the event loop
-    that froze every camera (the old main.py did exactly that).
+    """Just after midnight, stitch each finished day's segments into one file
+    per camera. In an executor: it runs ffmpeg for minutes, and on the event
+    loop that froze every camera (the old main.py did exactly that).
 
     At 00:15, not 00:10: copied segments only cut on a camera keyframe, so a
     segment opened at 23:59:59 can still be open a few seconds past 00:10 --
-    and consolidation deletes what it stitched."""
+    and consolidation deletes what it stitched.
+
+    Every pass -- including one right at startup -- takes *every* finished day
+    that still has segments, not just yesterday: a night the process was
+    down, or a stitch that failed, is picked up the next time instead of the
+    segments sitting there until retention deletes them unstitched."""
     loop = asyncio.get_running_loop()
+    first = True
     while True:
         now = datetime.now(TZ)
-        nxt = now.replace(hour=0, minute=15, second=0, microsecond=0)
-        if nxt <= now:
-            nxt += timedelta(days=1)
-        await asyncio.sleep((nxt - now).total_seconds())
-        yesterday = (datetime.now(TZ) - timedelta(days=1)).strftime("%Y%m%d")
+        at = now.replace(hour=CONSOLIDATE_AT[0], minute=CONSOLIDATE_AT[1],
+                         second=0, microsecond=0)
+        if not first:
+            if at <= now:
+                at += timedelta(days=1)
+            await asyncio.sleep((at - now).total_seconds())
+            now = datetime.now(TZ)
+        # before today's cut-off yesterday may still have a segment open
+        last_done = now.date() - timedelta(days=0 if (now.hour, now.minute)
+                                           >= CONSOLIDATE_AT else 1)
+        before = last_done.strftime("%Y%m%d")
+        first = False
         try:
-            await loop.run_in_executor(None, concat_day, seg_dir, daily_dir, yesterday)
+            days = await loop.run_in_executor(None, pending_days, seg_dir, before)
+            for day in days:
+                log.info("consolidating %s", day)
+                await loop.run_in_executor(None, concat_day, seg_dir,
+                                           daily_dir, day, False)
             n = await loop.run_in_executor(None, prune_old, daily_dir, retention_days)
             if n:
                 log.info("daily retention: removed %d files older than %dd", n,
