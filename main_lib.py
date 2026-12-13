@@ -53,7 +53,12 @@ async def index_loop(recorders, period=2):
     while True:
         await asyncio.sleep(period)
         for r in recorders:
-            await loop.run_in_executor(None, r.sync_index)
+            # one failed write (disk full, a segment deleted mid-probe) must not
+            # end the loop: gather() would take the whole process down with it
+            try:
+                await loop.run_in_executor(None, r.sync_index)
+            except Exception as ex:
+                log.warning("[%s] index update failed: %s", r.name, ex)
 
 
 async def status_loop(link, recorders, period=60):
@@ -62,13 +67,20 @@ async def status_loop(link, recorders, period=60):
     pipeline had would show here first."""
     while True:
         await asyncio.sleep(period)
-        states = link.states() if link else {}
-        rec = {r.name: ("up" if r.is_open() else "down") + f"/{r.runs}" for r in recorders}
         try:
-            fds = len(os.listdir("/proc/self/fd"))
-        except OSError:
-            fds = -1
-        log.info("status: streams=%s recorders(up/runs)=%s fds=%d", states, rec, fds)
+            _log_status(link, recorders)
+        except Exception as ex:
+            log.warning("status: %s", ex)
+
+
+def _log_status(link, recorders):
+    states = link.states() if link else {}
+    rec = {r.name: ("up" if r.is_open() else "down") + f"/{r.runs}" for r in recorders}
+    try:
+        fds = len(os.listdir("/proc/self/fd"))
+    except OSError:
+        fds = -1
+    log.info("status: streams=%s recorders(up/runs)=%s fds=%d", states, rec, fds)
 
 
 async def retention_loop(record_dir, retention_days):
