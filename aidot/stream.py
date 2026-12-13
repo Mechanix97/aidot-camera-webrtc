@@ -24,8 +24,18 @@ from aiortc.sdp import candidate_from_sdp
 log = logging.getLogger("aidot.stream")
 
 
-def ice_servers_from_config(ice_cfg, device_id=None):
-    """Turn the /api/webrtc/iceConfig response into a list of RTCIceServer."""
+def ice_servers_from_config(ice_cfg, device_id=None, use_turn=True):
+    """Turn the /api/webrtc/iceConfig response into a list of RTCIceServer.
+
+    `use_turn=False` drops the TURN entries and keeps only STUN. Every TURN
+    server listed makes aiortc allocate a relay per session, and aioice 0.10.2
+    leaks that allocation's UDP socket on close: TurnTransport.close() fires an
+    unreferenced delete() task whose retransmit can hit the already-torn-down
+    socket and die before it reaches transport.close(). With a reconnect every
+    half minute that ran the process into its 1024-fd limit (EMFILE). The
+    cameras are on the LAN and the media flows host-to-host, so the relay is
+    not needed.
+    """
     servers = []
     entries = list(ice_cfg.get("app") or [])
     for d in ice_cfg.get("dev") or []:
@@ -38,7 +48,7 @@ def ice_servers_from_config(ice_cfg, device_id=None):
         turn = [u for u in uris if u.startswith("turn:")]
         if stun:
             servers.append(RTCIceServer(urls=stun))
-        if turn:
+        if turn and use_turn:
             servers.append(RTCIceServer(urls=turn,
                                         username=str(e.get("id", "")),
                                         credential=str(e.get("token", ""))))
@@ -79,15 +89,18 @@ class CameraStream:
         self.ice_cfg = ice_cfg
         self.want_audio = want_audio
         self.pc = None
+        self._peerid = None
         self.track = None
         self.audio_track = None
         self._track_ready = asyncio.Event()
 
     async def connect(self, timeout=30):
-        cfg = RTCConfiguration(iceServers=ice_servers_from_config(self.ice_cfg,
-                                                                  self.device_id))
+        # TURN is off unless asked for: see ice_servers_from_config
+        cfg = RTCConfiguration(iceServers=ice_servers_from_config(
+            self.ice_cfg, self.device_id,
+            use_turn=os.getenv("ICE_USE_TURN", "0") == "1"))
         self.pc = RTCPeerConnection(configuration=cfg)
-        peerid = self.sig.new_session()
+        peerid = self._peerid = self.sig.new_session()
         self.sig.watch_device(self.device_id)
 
         @self.pc.on("track")
@@ -147,8 +160,16 @@ class CameraStream:
     async def close(self):
         if getattr(self, "_pump", None):
             self._pump.cancel()
-        if self.pc:
-            await self.pc.close()
+        try:
+            if self.pc:
+                await self.pc.close()
+        finally:
+            self.pc = None
+            # drop the signaling session too, or its Future and candidate
+            # queue stay in Signaling.sessions for the life of the process
+            if self._peerid:
+                self.sig.end_session(self._peerid)
+                self._peerid = None
 
 
 class _FfmpegPipe:
@@ -189,6 +210,7 @@ class _FfmpegPipe:
                 self.proc.wait(timeout=10)
             except Exception:
                 self.proc.kill()
+                self.proc.wait()  # reap it, or it stays a zombie
         self.proc = None  # next write() starts a fresh process (and segment)
 
 
@@ -259,6 +281,9 @@ class FfmpegSink(_FfmpegPipe):
 
     def _start(self, w, h):
         self._stop_pumps()
+        # when ffmpeg died on its own, our end of the old audio pipe is still
+        # open: close it before making a new one, or each restart leaks an fd
+        self._close_audio()
         # fresh queues, not the old ones: _stop_pumps drops a sentinel in to
         # wake a blocked pump, and if that pump had already died with ffmpeg
         # the sentinel just sits there -- for the *next* pump to read and exit
