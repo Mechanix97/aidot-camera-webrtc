@@ -12,7 +12,7 @@ WORKDIR /app
 COPY requirements-lib.txt .
 RUN pip install --no-cache-dir -r requirements-lib.txt
 
-COPY aidot/__init__.py aidot/dvr.py aidot/rtsp_dvr.py aidot/link.py ./aidot/
+COPY camrec/ ./camrec/
 COPY main_lib.py .
 
 CMD ["python", "-u", "main_lib.py"]

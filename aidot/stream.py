@@ -607,4 +607,4 @@ class SegmentRecorder(_FfmpegPipe):
 
 
 # housekeeping lives in dvr.py; re-exported for existing callers
-from .dvr import _probe_duration, concat_day, prune_old  # noqa: E402,F401
+from camrec.dvr import _probe_duration, concat_day, prune_old  # noqa: E402,F401

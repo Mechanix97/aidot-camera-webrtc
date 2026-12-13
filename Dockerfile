@@ -17,6 +17,7 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY aidot/ ./aidot/
+COPY camrec/ ./camrec/
 COPY main.py .
 
 CMD ["python", "-u", "main.py"]

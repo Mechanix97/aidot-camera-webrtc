@@ -20,8 +20,8 @@ from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from aidot.dvr import concat_day, prune_old  # noqa: E402
-from aidot.rtsp_dvr import RtspSegmentRecorder, RtspSnapshotter  # noqa: E402
+from camrec.dvr import concat_day, prune_old  # noqa: E402
+from camrec.rtsp_dvr import RtspSegmentRecorder, RtspSnapshotter  # noqa: E402
 
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"),
                     format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -120,7 +120,7 @@ async def main():
     if use_link:
         import aiohttp
 
-        from aidot.link import CameraLink
+        from camrec.link import CameraLink
 
         http = aiohttp.ClientSession()
         link = CameraLink(http, env("AIDOT_USERNAME", required=True),
