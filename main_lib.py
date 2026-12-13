@@ -98,12 +98,13 @@ async def status_loop(link, recorders, period=60):
 
 def _log_status(link, recorders):
     states = link.states() if link else {}
-    rec = {r.name: ("up" if r.is_open() else "down") + f"/{r.runs}" for r in recorders}
+    rec = {r.name: (f"down {r.down_for():.0f}s" if r.down_for() else "up")
+           + f"/{r.runs}" for r in recorders}
     try:
         fds = len(os.listdir("/proc/self/fd"))
     except OSError:
         fds = -1
-    log.info("status: streams=%s recorders(up/runs)=%s fds=%d", states, rec, fds)
+    log.info("status: streams=%s recorders(state/runs)=%s fds=%d", states, rec, fds)
 
 
 async def retention_loop(record_dir, retention_days):

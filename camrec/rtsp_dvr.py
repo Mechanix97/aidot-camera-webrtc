@@ -69,6 +69,11 @@ class _Supervised:
         self.min_wait, self.max_wait, self.good_run = min_wait, max_wait, good_run
         self.proc = None
         self.runs = 0
+        # when this ffmpeg last stopped doing its job (None while it is): a
+        # run only counts as "up" once it has lasted `good_run` seconds, so a
+        # loop of instant failures reads as one long outage, not as many runs
+        self.down_since = time.time()
+        self._warned_at = 0.0
 
     def _cmd(self):
         raise NotImplementedError
@@ -92,20 +97,56 @@ class _Supervised:
                     wait = min(wait * 2, self.max_wait)
                     log.error("[%s] could not start %s ffmpeg: %s; retrying in %.0fs",
                               self.name, self.what, ex, wait)
+                    self._warn_if_down()
                     await asyncio.sleep(wait)
                     continue
                 self.runs += 1
-                rc = await self.proc.wait()
+                rc = await self._wait_marking_up()
                 lasted = time.time() - started
                 self.proc = None
                 wait = self.min_wait if lasted >= self.good_run else min(wait * 2,
                                                                           self.max_wait)
-                level = logging.INFO if lasted >= self.good_run else logging.DEBUG
-                log.log(level, "[%s] %s ended after %.0fs (rc=%s), again in %.0fs",
-                        self.name, self.what, lasted, rc, wait)
+                if lasted >= self.good_run:
+                    self.down_since = time.time()
+                    log.info("[%s] %s ended after %.0fs (rc=%s), again in %.0fs",
+                             self.name, self.what, lasted, rc, wait)
+                else:
+                    log.debug("[%s] %s ended after %.0fs (rc=%s), again in %.0fs",
+                              self.name, self.what, lasted, rc, wait)
+                    self._warn_if_down()
                 await asyncio.sleep(wait)
         finally:
             await self.stop()
+
+    async def _wait_marking_up(self):
+        """Wait for the running ffmpeg; mark it up once it has lasted
+        `good_run` seconds, logging how long it had been down."""
+        try:
+            return await asyncio.wait_for(asyncio.shield(self.proc.wait()),
+                                          self.good_run)
+        except asyncio.TimeoutError:
+            pass
+        if self.down_since is not None:
+            down = time.time() - self.down_since
+            if self._warned_at:
+                log.warning("[%s] %s back after %.0fs down", self.name, self.what, down)
+            self.down_since, self._warned_at = None, 0.0
+        return await self.proc.wait()
+
+    def _warn_if_down(self, first_after=120, every=600):
+        """Short runs are normal for a few seconds while a camera reconnects;
+        a warning once that has gone on for minutes, then every ten."""
+        if self.down_since is None:
+            return
+        down = time.time() - self.down_since
+        if down >= first_after and time.time() - self._warned_at >= every:
+            self._warned_at = time.time()
+            log.warning("[%s] %s has not been running for %.0fs (%d attempts)",
+                        self.name, self.what, down, self.runs)
+
+    def down_for(self):
+        """Seconds since this ffmpeg last did its job, 0 while it is."""
+        return 0.0 if self.down_since is None else time.time() - self.down_since
 
     async def stop(self):
         proc, self.proc = self.proc, None
