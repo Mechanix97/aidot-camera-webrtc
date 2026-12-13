@@ -99,6 +99,8 @@ async def status_loop(link, recorders, period=60):
 
 
 def _log_status(link, recorders):
+    if link:
+        link.persist()
     states = link.states() if link else {}
     rec = {r.name: (f"down {r.down_for():.0f}s" if r.down_for() else "up")
            + f"/{r.runs}" for r in recorders}

@@ -45,6 +45,7 @@ class CameraLink:
         self.token_file = token_file
         self.client = None
         self.cams = {}
+        self._saved = None
 
     async def login(self):
         # imported here so the dry-run mode (recorders only) needs no library
@@ -63,18 +64,26 @@ class CameraLink:
         else:
             log.info("reusing the stored login in %s", self.token_file)
         if self.token_file:
-            def save():
-                # called by the library on the event loop after a re-login; a
-                # few hundred bytes, so written right here rather than handed
-                # to an executor whose failure nobody would see
-                try:
-                    _write_token(self.token_file,
-                                 self.client.serializable_login_info())
-                except (OSError, TypeError, ValueError) as ex:
-                    log.warning("could not save the login to %s: %s",
-                                self.token_file, ex)
-            self.client.set_token_fresh_cb(save)
-            save()
+            # the library calls this after a full re-login; a refresh it
+            # writes into the login info silently, which persist() catches
+            self.client.set_token_fresh_cb(self.persist)
+            self.persist()
+
+    def persist(self):
+        """Save the login to the token file if it changed since last time.
+        Cheap (a few hundred bytes, compared in memory); the status loop calls
+        it every minute so a refreshed token survives a restart."""
+        if not (self.token_file and self.client):
+            return
+        try:
+            info = self.client.serializable_login_info()
+            blob = json.dumps(info, sort_keys=True)
+            if blob == self._saved:
+                return
+            _write_token(self.token_file, info)
+            self._saved = blob
+        except (OSError, TypeError, ValueError) as ex:
+            log.warning("could not save the login to %s: %s", self.token_file, ex)
 
     async def start(self, cams, rtsp_base, suffix=""):
         from aidot_cameras.const import CONF_DEVICE_LIST
