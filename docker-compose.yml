@@ -31,6 +31,13 @@ services:
     # A cap so a future leak gets this container killed and restarted
     # instead of pushing the whole host into swap. Normal use is well under.
     mem_limit: 1g
+    # Docker's json-file log has no size limit by default, and this one logs
+    # every reconnect. 5 x 50 MB rotated. Takes effect on the next deploy.
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "5"
 
   # Live view: aidot-webrtc re-publishes each camera to RTSP (RTSP_BASE in
   # .env), mediamtx fans that out as HLS/WebRTC for browsers to watch.
@@ -41,3 +48,9 @@ services:
     container_name: mediamtx
     network_mode: host
     restart: unless-stopped
+    # Same limit as aidot-webrtc: 5 x 50 MB rotated.
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "5"
