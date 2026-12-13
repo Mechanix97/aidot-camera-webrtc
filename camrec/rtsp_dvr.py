@@ -17,6 +17,7 @@ import asyncio
 import json
 import logging
 import os
+import subprocess
 import time
 
 from .dvr import _probe_duration
@@ -34,6 +35,20 @@ def _stamp_epoch(name):
     try:
         return time.mktime(time.strptime(name[:15], "%Y%m%d-%H%M%S"))
     except ValueError:
+        return None
+
+
+def _probe_fps(path):
+    """Frame rate of a segment's video, rounded; None if ffprobe can't tell."""
+    try:
+        out = subprocess.run(
+            ["ffprobe", "-v", "error", "-select_streams", "v:0",
+             "-show_entries", "stream=avg_frame_rate", "-of", "csv=p=0", path],
+            capture_output=True, text=True, timeout=30).stdout.strip()
+        num, _, den = out.partition("/")
+        fps = float(num) / float(den or 1)
+        return round(fps) if fps > 0 else None
+    except (OSError, ValueError, ZeroDivisionError, subprocess.TimeoutExpired):
         return None
 
 
@@ -122,6 +137,8 @@ class RtspSegmentRecorder(_Supervised):
         self._session_start = None
         self._index_path = None
         self._starts = {}
+        self._before = set()
+        self._fps = None
         os.makedirs(out_dir, exist_ok=True)
 
     def _cmd(self):
@@ -138,10 +155,20 @@ class RtspSegmentRecorder(_Supervised):
                 pattern]
 
     def _on_start(self):
+        # Segments already on disk belong to earlier sessions. Telling them
+        # apart by ctime is not enough: the last one of the session that just
+        # ended was written until a second ago, so it would be claimed here
+        # too, anchored first, and the new segments chained onto its end --
+        # hiding the outage between the two sessions.
+        try:
+            self._before = {f for f in os.listdir(self.out_dir) if f.endswith(".mp4")}
+        except OSError:
+            self._before = set()
         self._session_start = time.time()
         self._index_path = os.path.join(
             self.out_dir, f".session-{int(self._session_start)}.json")
         self._starts = {}
+        self._fps = None
         log.info("[%s] recording %s -> %s/ (%ds segments, copy)", self.name,
                  self.rtsp_url, self.out_dir, self.segment_seconds)
 
@@ -156,13 +183,16 @@ class RtspSegmentRecorder(_Supervised):
         try:
             names = sorted(
                 f for f in os.listdir(self.out_dir)
-                if f.endswith(".mp4") and os.path.getctime(
-                    os.path.join(self.out_dir, f)) >= self._session_start - 2)
+                if f.endswith(".mp4") and f not in self._before)
         except OSError:
             return
         fresh = [n for n in names if n not in self._starts]
         if not fresh:
             return
+        if self._fps is None:
+            # from the first segment once it has some frames (a closed one,
+            # or the open one past its first fragment)
+            self._fps = _probe_fps(os.path.join(self.out_dir, fresh[0]))
         for n in fresh:
             if not self._starts:
                 self._starts[n] = _stamp_epoch(n) or self._session_start
@@ -173,7 +203,7 @@ class RtspSegmentRecorder(_Supervised):
         tmp = self._index_path + ".tmp"
         with open(tmp, "w") as fh:
             json.dump({"start_epoch": min(self._starts.values()),
-                       "fps": None, "tz_offset": _tz_offset(),
+                       "fps": self._fps, "tz_offset": _tz_offset(),
                        "segments": sorted(self._starts), "starts": self._starts}, fh)
         os.replace(tmp, self._index_path)
 

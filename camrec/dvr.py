@@ -76,8 +76,9 @@ def _session_fps(camdir, default=10):
         for f in sorted(os.listdir(camdir), reverse=True):
             if f.startswith(".session-"):
                 with open(os.path.join(camdir, f)) as fh:
-                    return int(json.load(fh).get("fps", default))
-    except (OSError, ValueError):
+                    # the RTSP recorder may not know its rate (null): default
+                    return int(json.load(fh).get("fps") or default)
+    except (OSError, ValueError, TypeError):
         pass
     return default
 

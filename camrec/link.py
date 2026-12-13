@@ -64,8 +64,15 @@ class CameraLink:
             log.info("reusing the stored login in %s", self.token_file)
         if self.token_file:
             def save():
-                info = self.client.serializable_login_info()
-                loop.run_in_executor(None, _write_token, self.token_file, info)
+                # called by the library on the event loop after a re-login; a
+                # few hundred bytes, so written right here rather than handed
+                # to an executor whose failure nobody would see
+                try:
+                    _write_token(self.token_file,
+                                 self.client.serializable_login_info())
+                except (OSError, TypeError, ValueError) as ex:
+                    log.warning("could not save the login to %s: %s",
+                                self.token_file, ex)
             self.client.set_token_fresh_cb(save)
             save()
 

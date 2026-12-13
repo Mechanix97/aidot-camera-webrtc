@@ -87,11 +87,15 @@ async def retention_loop(record_dir, retention_days):
 async def daily_loop(seg_dir, daily_dir, retention_days):
     """Just after midnight, stitch yesterday's segments into one file per
     camera. In an executor: it runs ffmpeg for minutes, and on the event loop
-    that froze every camera (the old main.py did exactly that)."""
+    that froze every camera (the old main.py did exactly that).
+
+    At 00:15, not 00:10: copied segments only cut on a camera keyframe, so a
+    segment opened at 23:59:59 can still be open a few seconds past 00:10 --
+    and consolidation deletes what it stitched."""
     loop = asyncio.get_running_loop()
     while True:
         now = datetime.now(TZ)
-        nxt = now.replace(hour=0, minute=10, second=0, microsecond=0)
+        nxt = now.replace(hour=0, minute=15, second=0, microsecond=0)
         if nxt <= now:
             nxt += timedelta(days=1)
         await asyncio.sleep((nxt - now).total_seconds())
