@@ -222,10 +222,12 @@ async def main():
                 record_dir, daily_dir, env_num("DAILY_RETENTION_DAYS", 15, minimum=1))))
     tasks.append(asyncio.ensure_future(status_loop(link, recorders)))
 
-    # docker stop sends SIGTERM: end the tasks so each ffmpeg is stopped
-    # cleanly (the open segment finalized) and the camera sessions released
-    asyncio.get_running_loop().add_signal_handler(
-        signal.SIGTERM, lambda: [t.cancel() for t in tasks])
+    # docker stop sends SIGTERM (Ctrl-C, SIGINT): end the tasks so each ffmpeg
+    # is stopped cleanly (the open segment finalized) and the camera sessions
+    # released. The ffmpegs stop in parallel, each within 10 s.
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        asyncio.get_running_loop().add_signal_handler(
+            sig, lambda: [t.cancel() for t in tasks])
     started = time.time()
     try:
         await asyncio.gather(*tasks)
@@ -236,8 +238,13 @@ async def main():
         for t in tasks:
             t.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+        # the cloud may not answer; don't let it hold the shutdown past the
+        # container's grace period (docker-compose.test.yml: 30 s)
         if link:
-            await link.close()
+            try:
+                await asyncio.wait_for(link.close(), 10)
+            except (asyncio.TimeoutError, Exception) as ex:
+                log.warning("camera link did not close cleanly: %r", ex)
         if http:
             await http.close()
 

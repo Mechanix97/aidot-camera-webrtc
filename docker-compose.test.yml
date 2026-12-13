@@ -30,6 +30,9 @@ services:
       nofile: 65536
     mem_limit: 512m
     restart: "no"
+    # SIGTERM -> each ffmpeg finalizes its segment (up to 10 s, in parallel),
+    # then the camera sessions close (up to 10 s): more than Docker's default 10
+    stop_grace_period: 30s
     logging:
       driver: json-file
       options:
