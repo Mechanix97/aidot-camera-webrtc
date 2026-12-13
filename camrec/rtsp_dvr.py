@@ -192,7 +192,7 @@ class RtspSnapshotter(_Supervised):
         os.makedirs(path, exist_ok=True)
 
     def _cmd(self):
-        return ["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin",
+        return ["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
                 "-skip_frame", "nokey", *_RTSP_IN, "-i", self.rtsp_url,
                 "-map", "0:v:0", "-vf", f"fps=1/{self.interval}", "-fps_mode", "vfr",
                 "-update", "1", "-atomic_writing", "1",
