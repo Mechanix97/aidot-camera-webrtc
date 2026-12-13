@@ -67,27 +67,6 @@ def prune_orphans(root, retention_days):
     return removed
 
 
-def pending_days(seg_dir, before):
-    """YYYYMMDD days earlier than `before` that still have segments in some
-    camera directory under `seg_dir` -- days the nightly pass never stitched
-    (the process was down at that hour, or the stitch failed)."""
-    days = set()
-    try:
-        cams = os.listdir(seg_dir)
-    except OSError:
-        return []
-    for cam in cams:
-        camdir = os.path.join(seg_dir, cam)
-        if not os.path.isdir(camdir):
-            continue
-        for f in os.listdir(camdir):
-            day = f[:8]
-            if f.endswith(".mp4") and len(f) > 9 and f[8] == "-" and day.isdigit():
-                if day < before:
-                    days.add(day)
-    return sorted(days)
-
-
 def _probe_duration(path):
     """Seconds of media in `path`, or 0.0 if ffprobe can't tell."""
     try:

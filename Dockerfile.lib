@@ -15,8 +15,8 @@ RUN pip install --no-cache-dir -r requirements-lib.txt
 COPY camrec/ ./camrec/
 COPY main_lib.py .
 
-# Unhealthy when the status loop stops writing (stuck process) or a recorder
-# has been down for HEALTH_MAX_DOWN seconds; see camrec/health.py.
+# Unhealthy when the status loop stops writing (stuck process) or a camera
+# feed has been down for HEALTH_MAX_DOWN seconds; see camrec/health.py.
 HEALTHCHECK --interval=60s --timeout=10s --start-period=120s --retries=2 \
     CMD ["python", "-m", "camrec.health"]
 
