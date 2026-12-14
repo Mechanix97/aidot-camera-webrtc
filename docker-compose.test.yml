@@ -21,6 +21,7 @@ services:
     env_file:
       - .env.test
     volumes:
+      # the old format's test directories: only expired now (legacy retention)
       - /mnt/data/aidot-test:/rec
       - /mnt/data/aidot-test-daily:/daily
       - /mnt/data/aidot-test-snap:/snap
@@ -33,6 +34,25 @@ services:
     # SIGTERM -> each ffmpeg finalizes its segment (up to 10 s, in parallel),
     # then the camera sessions close (up to 10 s): more than Docker's default 10
     stop_grace_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+
+  # A second mediamtx, recording like mediamtx/mediamtx.yml but on its own
+  # ports (RTSP 28554, playback 29996) and directory, pulling /frente and
+  # /patio from the production mediamtx instead of having them published to
+  # it. Production's mediamtx and its config are not touched.
+  mediamtx-rec-test:
+    image: bluenviron/mediamtx:1.21.0
+    container_name: mediamtx-rec-test
+    user: "1000:1000"
+    network_mode: host
+    volumes:
+      - ./mediamtx/mediamtx.test.yml:/mediamtx.yml:ro
+      - /mnt/data/mediamtx-rec-test:/recordings
+    restart: "no"
     logging:
       driver: json-file
       options:

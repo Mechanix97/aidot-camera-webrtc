@@ -44,7 +44,12 @@ services:
   # host networking so aidot-webrtc can reach it at rtsp://127.0.0.1:8554
   # without a shared compose network (aidot-webrtc itself is host-networked).
   mediamtx:
-    image: bluenviron/mediamtx:latest
+    # Pinned: 1.21.0 is the image :latest pointed at when this was written
+    # (same digest, so this changes nothing that runs). mediamtx/mediamtx.yml
+    # -- recording, playback and access rules -- is written for it; it is
+    # mounted here only together with the switch to main_lib.py, because
+    # recording main.py's re-encoded stream would take ~2 GB/h.
+    image: bluenviron/mediamtx:1.21.0
     container_name: mediamtx
     network_mode: host
     restart: unless-stopped

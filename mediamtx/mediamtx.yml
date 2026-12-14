@@ -1,0 +1,95 @@
+# mediamtx for the cameras: live fan-out (RTSP, WebRTC, HLS) and, from this
+# file on, the recordings themselves.
+#
+# python-aidot-cameras (main_lib.py) publishes each camera here as is; mediamtx
+# writes it to disk in fMP4 segments and serves any stretch of time back
+# through its playback server (/list, /get) -- which replaces our own ffmpeg
+# recorder, the session indexes and the nightly consolidation.
+#
+# Pinned to the version this was written and tested against (docker-compose.yml
+# uses bluenviron/mediamtx:1.21.0): recording keys have changed between
+# releases, so upgrade on purpose.
+
+logLevel: info
+
+# Nobody but this host and its containers needs the control API.
+api: no
+metrics: no
+pprof: no
+
+###############################################################################
+# Who may do what. mediamtx's default lets anyone publish and read any path;
+# its logs on this host show scanners from the internet trying in September.
+
+authMethod: internal
+authInternalUsers:
+  # Publishing: only aidot-webrtc, on this host.
+  - user: any
+    pass:
+    ips: ['127.0.0.1', '::1']
+    permissions:
+      - action: publish
+      - action: read
+      - action: playback
+
+  # Watching live: private networks (the LAN), Tailscale, and containers on
+  # this host (centinela reads the RTSP feed).
+  - user: any
+    pass:
+    ips: ['192.168.0.0/16', '10.0.0.0/8', '100.64.0.0/10', '172.16.0.0/12']
+    permissions:
+      - action: read
+
+  # Recordings: containers on this host only (Vigilante, which proxies them to
+  # the browser behind its own UI). Not the LAN: the playback server would
+  # otherwise hand out every recording to anyone on the network.
+  - user: any
+    pass:
+    ips: ['172.16.0.0/12']
+    permissions:
+      - action: playback
+
+###############################################################################
+# Protocols. Same ports as the defaults this host has been running with.
+
+rtsp: yes
+rtspAddress: :8554
+rtspTransports: [tcp, udp]
+
+rtmp: no
+srt: no
+# MoQ (new in 1.21) is not used by anything here, and would take :8892
+moq: no
+
+hls: yes
+hlsAddress: :8888
+
+webrtc: yes
+webrtcAddress: :8889
+
+# Playback server: lists recorded stretches and serves any of them as one
+# file, stitched on the fly from however many segments it spans.
+playback: yes
+playbackAddress: :9996
+
+###############################################################################
+# Recording
+
+pathDefaults:
+  record: no
+  # one directory per camera, one file per segment, named by its start time
+  recordPath: /recordings/%path/%Y-%m-%d_%H-%M-%S-%f
+  recordFormat: fmp4
+  # written to disk every second, so a power cut loses about that much
+  recordPartDuration: 1s
+  # a new file every 10 minutes, and after every reconnect of the camera
+  recordSegmentDuration: 10m
+  # the same 15 days the daily files were kept for
+  recordDeleteAfter: 15d
+
+paths:
+  # Only the cameras: no catch-all, so nothing else can be published here.
+  frente:
+    record: yes
+  patio:
+    record: yes

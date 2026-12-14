@@ -1,0 +1,60 @@
+# Test copy of mediamtx.yml: records production's streams without touching
+# production. A second mediamtx, on its own ports and its own directory, that
+# *pulls* /frente and /patio from the production one instead of having them
+# published to it. Everything about recording and playback is the same as in
+# mediamtx.yml; see docker-compose.test.yml (service mediamtx-rec-test).
+
+logLevel: info
+api: no
+metrics: no
+pprof: no
+
+authMethod: internal
+authInternalUsers:
+  - user: any
+    pass:
+    ips: ['127.0.0.1', '::1']
+    permissions:
+      - action: publish
+      - action: read
+      - action: playback
+  - user: any
+    pass:
+    ips: ['172.16.0.0/12']
+    permissions:
+      - action: playback
+
+# Off the production ports: RTSP over TCP only (no UDP ports to collide), no
+# RTMP / SRT / HLS / WebRTC.
+rtsp: yes
+rtspAddress: :28554
+rtspTransports: [tcp]
+rtmp: no
+srt: no
+# MoQ (new in 1.21) is not used by anything here, and would take :8892
+moq: no
+hls: no
+webrtc: no
+
+playback: yes
+playbackAddress: :29996
+
+pathDefaults:
+  record: no
+  recordPath: /recordings/%path/%Y-%m-%d_%H-%M-%S-%f
+  recordFormat: fmp4
+  recordPartDuration: 1s
+  recordSegmentDuration: 10m
+  recordDeleteAfter: 15d
+
+paths:
+  frente:
+    source: rtsp://127.0.0.1:8554/frente
+    rtspTransport: tcp
+    sourceOnDemand: no
+    record: yes
+  patio:
+    source: rtsp://127.0.0.1:8554/patio
+    rtspTransport: tcp
+    sourceOnDemand: no
+    record: yes

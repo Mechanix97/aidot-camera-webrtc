@@ -11,7 +11,7 @@ from unittest import mock
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import main_lib  # noqa: E402
-from camrec import dvr, health, rtsp_dvr  # noqa: E402
+from camrec import dvr, health  # noqa: E402
 
 
 def touch(path, age_days=0, body=""):
@@ -54,14 +54,6 @@ class Housekeeping(unittest.TestCase):
     def p(self, *parts):
         return os.path.join(self.root, *parts)
 
-    def test_pending_days(self):
-        for f in ("frente/20261211-100000.mp4", "frente/20261213-000100.mp4",
-                  "patio/20261212-235959.mp4", "patio/.session-1.json",
-                  "patio/20261212.json"):
-            touch(self.p(f))
-        self.assertEqual(dvr.pending_days(self.root, "20261213"), ["20261211", "20261212"])
-        self.assertEqual(dvr.pending_days(self.p("nope"), "20261213"), [])
-
     def test_prune_orphans(self):
         touch(self.p("r/cam/.session-1.json"), 20,
               json.dumps({"segments": ["20261101-000000.mp4"]}))
@@ -93,29 +85,6 @@ class Housekeeping(unittest.TestCase):
         with open(self.p("daily/cam/20261212.mp4")) as fh:
             self.assertEqual(fh.read(), "whole day")
         self.assertTrue(os.path.exists(self.p("rec/cam/20261212-235959.mp4")))
-
-
-class SessionIndex(unittest.TestCase):
-    def test_new_session_skips_the_previous_ones_segments(self):
-        with tempfile.TemporaryDirectory() as d, \
-                mock.patch.object(rtsp_dvr, "_probe_duration", return_value=60.0), \
-                mock.patch.object(rtsp_dvr, "_probe_fps", return_value=15):
-            r = rtsp_dvr.RtspSegmentRecorder("cam", "rtsp://x", d)
-            r._on_start()
-            touch(os.path.join(d, "20261213-100000.mp4"))
-            touch(os.path.join(d, "20261213-100100.mp4"))
-            r.sync_index()
-            # the last segment of session 1 was written a moment ago
-            os.utime(os.path.join(d, "20261213-100100.mp4"))
-            r._on_start()
-            touch(os.path.join(d, "20261213-100500.mp4"))
-            r.sync_index()
-            with open(r._index_path) as fh:
-                idx = json.load(fh)
-            self.assertEqual(idx["segments"], ["20261213-100500.mp4"])
-            self.assertEqual(idx["fps"], 15)
-            self.assertAlmostEqual(idx["starts"]["20261213-100500.mp4"],
-                                   rtsp_dvr._stamp_epoch("20261213-100500.mp4"))
 
 
 class Health(unittest.TestCase):
