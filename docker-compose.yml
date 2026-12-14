@@ -1,15 +1,22 @@
 services:
   aidot-webrtc:
-    build: .
-    image: aidot-webrtc:latest
+    # python-aidot-cameras (main_lib.py): keeps the cameras publishing to
+    # mediamtx and writes now.png; mediamtx records (mediamtx/mediamtx.yml).
+    # The old main.py image is still built by `Dockerfile` for a rollback.
+    build:
+      context: .
+      dockerfile: Dockerfile.lib
+    image: aidot-webrtc:lib
     container_name: aidot-webrtc
     # Run as lucas (uid 1000): recordings/snapshots stay owned by the host user.
     user: "1000:1000"
     # host networking: the local ICE candidates must be the real LAN ones,
     # otherwise the media falls back to TURN (or fails to connect).
     network_mode: host
+    # .env.lib: main_lib.py's variables (see .env.test.example), kept apart
+    # from main.py's .env so a rollback only needs the old compose.
     env_file:
-      - .env
+      - .env.lib
     volumes:
       # now.png for Home Assistant's local_file camera
       - /home/lucas/home-assistant/data:/data
@@ -23,7 +30,12 @@ services:
       - /mnt/data/aidot:/rec
       # one consolidated mp4 per camera per day (DAILY_DIR=/daily)
       - /mnt/data/aidot-daily:/daily
+      # login cache (AIDOT_TOKEN_FILE=/state/token.json)
+      - /mnt/data/aidot-state:/state
     restart: unless-stopped
+    # SIGTERM -> snapshot ffmpegs stop (up to 10 s), then the camera sessions
+    # close (up to 10 s): more than Docker's default 10
+    stop_grace_period: 30s
     # Headroom over the default 1024 fds, which a socket leak (TURN, see
     # aidot/stream.py) once exhausted, failing everything with EMFILE.
     ulimits:
@@ -44,14 +56,17 @@ services:
   # host networking so aidot-webrtc can reach it at rtsp://127.0.0.1:8554
   # without a shared compose network (aidot-webrtc itself is host-networked).
   mediamtx:
-    # Pinned: 1.21.0 is the image :latest pointed at when this was written
-    # (same digest, so this changes nothing that runs). mediamtx/mediamtx.yml
-    # -- recording, playback and access rules -- is written for it; it is
-    # mounted here only together with the switch to main_lib.py, because
-    # recording main.py's re-encoded stream would take ~2 GB/h.
+    # Pinned: mediamtx/mediamtx.yml -- recording, playback and access rules
+    # -- is written for 1.21.0.
     image: bluenviron/mediamtx:1.21.0
     container_name: mediamtx
+    # lucas (uid 1000), so the recordings are owned by the host user
+    user: "1000:1000"
     network_mode: host
+    volumes:
+      - ./mediamtx/mediamtx.yml:/mediamtx.yml:ro
+      # fMP4 segments, deleted by mediamtx after recordDeleteAfter (15 days)
+      - /mnt/data/mediamtx-rec:/recordings
     restart: unless-stopped
     # Same limit as aidot-webrtc: 5 x 50 MB rotated.
     logging:
