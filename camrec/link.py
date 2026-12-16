@@ -1,7 +1,6 @@
 """Camera connection through python-aidot-cameras.
 
-Replaces api.py, signaling.py and CameraStream: the library logs in, runs the
-signalling, holds each camera's WebRTC session and reconnects it with its own
+The library logs in, runs the signalling, holds each camera's WebRTC session and reconnects it with its own
 pacing (it treats a camera that closes a session after serving video as a
 normal end, debounces brief ICE disconnects, and so on), and publishes the
 camera's own H.264 + G.711 straight into mediamtx without re-encoding.
@@ -14,6 +13,9 @@ import asyncio
 import json
 import logging
 import os
+
+from aidot_cameras.client import AidotClient
+from aidot_cameras.const import CONF_DEVICE_LIST
 
 log = logging.getLogger("aidot.link")
 
@@ -37,21 +39,17 @@ def _write_token(path, info):
 
 class CameraLink:
     """One account, any number of cameras, each kept publishing to
-    `<rtsp_base>/<name><suffix>`."""
+    `<rtsp_base>/<name>`."""
 
     def __init__(self, http, username, password, country, token_file=None):
         self.http = http
         self.username, self.password, self.country = username, password, country
         self.token_file = token_file
         self.client = None
-        self.cams = {}
-        self.urls = {}
+        self.cams = {}  # name -> (device client, RTSP push URL)
         self._saved = None
 
     async def login(self):
-        # imported here so the dry-run mode (recorders only) needs no library
-        from aidot_cameras.client import AidotClient
-
         loop = asyncio.get_running_loop()
         token = None
         if self.token_file:
@@ -86,9 +84,7 @@ class CameraLink:
         except (OSError, TypeError, ValueError) as ex:
             log.warning("could not save the login to %s: %s", self.token_file, ex)
 
-    async def start(self, cams, rtsp_base, suffix=""):
-        from aidot_cameras.const import CONF_DEVICE_LIST
-
+    async def start(self, cams, rtsp_base):
         devices = (await self.client.async_get_all_device())[CONF_DEVICE_LIST]
         by_id = {d.get("id"): d for d in devices}
         for cam in cams:
@@ -98,12 +94,11 @@ class CameraLink:
                           cam["device_id"])
                 continue
             dc = self.client.get_device_client(dev)
-            url = f"{rtsp_base.rstrip('/')}/{cam['name']}{suffix}"
+            url = f"{rtsp_base}/{cam['name']}"
             dc.add_stream_health_listener(
                 lambda name=cam["name"], dc=dc: self._report(name, dc))
             await self._keepalive(dc, url)
-            self.cams[cam["name"]] = dc
-            self.urls[cam["name"]] = url
+            self.cams[cam["name"]] = (dc, url)
             log.info("[%s] keepalive started -> %s", cam["name"], url)
 
     @staticmethod
@@ -116,7 +111,7 @@ class CameraLink:
 
     async def revive(self, name):
         """Start a camera's keepalive again after the library stopped it."""
-        await self._keepalive(self.cams[name], self.urls[name])
+        await self._keepalive(*self.cams[name])
 
     @staticmethod
     def _report(name, dc):
@@ -126,10 +121,10 @@ class CameraLink:
                  h.retry_delay_s, h.failures)
 
     def states(self):
-        return {name: dc.stream_health.state for name, dc in self.cams.items()}
+        return {name: dc.stream_health.state for name, (dc, _) in self.cams.items()}
 
     async def close(self):
-        for name, dc in self.cams.items():
+        for name, (dc, _) in self.cams.items():
             try:
                 await dc.async_stop_streaming()
             except Exception as ex:
