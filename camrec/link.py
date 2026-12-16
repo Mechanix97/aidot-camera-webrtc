@@ -45,6 +45,7 @@ class CameraLink:
         self.token_file = token_file
         self.client = None
         self.cams = {}
+        self.urls = {}
         self._saved = None
 
     async def login(self):
@@ -100,13 +101,22 @@ class CameraLink:
             url = f"{rtsp_base.rstrip('/')}/{cam['name']}{suffix}"
             dc.add_stream_health_listener(
                 lambda name=cam["name"], dc=dc: self._report(name, dc))
-            # stream_idle_s=0: keep the session whether or not anyone watches --
-            # the recorder reads this feed around the clock. fast_connect: LAN
-            # direct, no TURN relay (the cameras are on our network).
-            await dc.start_keepalive(rtsp_push_url=url, stream_idle_s=0,
-                                     fast_connect=True)
+            await self._keepalive(dc, url)
             self.cams[cam["name"]] = dc
+            self.urls[cam["name"]] = url
             log.info("[%s] keepalive started -> %s", cam["name"], url)
+
+    @staticmethod
+    async def _keepalive(dc, url):
+        # stream_idle_s=0: keep the session whether or not anyone watches --
+        # mediamtx records this feed around the clock. fast_connect: LAN
+        # direct, no TURN relay (the cameras are on our network).
+        await dc.start_keepalive(rtsp_push_url=url, stream_idle_s=0,
+                                 fast_connect=True)
+
+    async def revive(self, name):
+        """Start a camera's keepalive again after the library stopped it."""
+        await self._keepalive(self.cams[name], self.urls[name])
 
     @staticmethod
     def _report(name, dc):

@@ -119,6 +119,77 @@ async def legacy_retention_loop(dirs, period=3600):
         await asyncio.sleep(period)
 
 
+# The library stops a camera's keepalive -- "dormant" -- after a few failed
+# sessions in a row, or "off" when it is stopped. For a viewer that is
+# sensible; for a recorder it means a camera stays dark until someone
+# restarts the process (patio, 2026-12-15: three failed reconnects during an
+# internet outage, then 25 minutes unrecorded). These states are woken up.
+STOPPED_STATES = ("dormant", "off")
+
+
+async def revive_loop(link, period=30, after=60, clock=time.monotonic):
+    """Start the keepalive again for any camera that has been dormant or off
+    for `after` seconds. If the cause persists the library gives up again and
+    this retries again: a camera is tried every few minutes, never left."""
+    since = {}
+    while True:
+        await asyncio.sleep(period)
+        try:
+            for name, state in link.states().items():
+                if state not in STOPPED_STATES:
+                    since.pop(name, None)
+                    continue
+                first = since.setdefault(name, clock())
+                if clock() - first < after:
+                    continue
+                log.warning("[%s] stream %s for %.0fs: starting it again",
+                            name, state, clock() - first)
+                since.pop(name)
+                try:
+                    await link.revive(name)
+                except Exception as ex:
+                    log.warning("[%s] restart failed: %s", name, ex)
+        except Exception as ex:
+            log.warning("revive: %s", ex)
+
+
+def empty_segments(root, min_age=300, now=None):
+    """mediamtx segments with no bytes, older than `min_age` seconds. One is
+    left behind when a recording stops right after opening its file, and
+    mediamtx's playback /list then fails with "EOF" for the whole path, so
+    Vigilante lists none of that camera's recordings (2026-12-14/15)."""
+    now = time.time() if now is None else now
+    out = []
+    for dirpath, _, files in os.walk(root):
+        for f in files:
+            p = os.path.join(dirpath, f)
+            if not f.endswith(".mp4"):
+                continue
+            try:
+                st = os.stat(p)
+            except OSError:
+                continue
+            if st.st_size == 0 and now - st.st_mtime >= min_age:
+                out.append(p)
+    return out
+
+
+async def empty_segment_loop(root, period=300):
+    """Remove empty segments (see empty_segments) as they appear."""
+    loop = asyncio.get_running_loop()
+    while True:
+        try:
+            for p in await loop.run_in_executor(None, empty_segments, root):
+                try:
+                    os.remove(p)
+                    log.warning("removed empty recording segment %s", p)
+                except OSError as ex:
+                    log.warning("could not remove empty segment %s: %s", p, ex)
+        except Exception as ex:
+            log.warning("empty segment sweep in %s failed: %s", root, ex)
+        await asyncio.sleep(period)
+
+
 async def main():
     cams = parse_cameras()
     if not cams:
@@ -158,6 +229,11 @@ async def main():
 
     if legacy:
         tasks.append(asyncio.ensure_future(legacy_retention_loop(legacy)))
+    if link:
+        tasks.append(asyncio.ensure_future(revive_loop(link)))
+    mrec = env("MREC_DIR")
+    if mrec:
+        tasks.append(asyncio.ensure_future(empty_segment_loop(mrec)))
     tasks.append(asyncio.ensure_future(status_loop(link, workers)))
 
     # docker stop sends SIGTERM (Ctrl-C, SIGINT): end the tasks so each ffmpeg
