@@ -15,6 +15,9 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Install dependencies
+        run: pip install -r requirements.txt ruff
+
       - name: Byte-compile
         run: python -m compileall -q main.py camrec tests
 
@@ -22,9 +25,7 @@ jobs:
         run: python -m unittest discover -s tests -v
 
       - name: Lint
-        run: |
-          pip install ruff
-          ruff check .
+        run: ruff check .
 
       - name: Docker build
         run: docker build -t aidot-webrtc:ci .
