@@ -1,4 +1,4 @@
-aiortc==1.13.0
-paho-mqtt==1.6.1
-Pillow>=10
-numpy>=1.26
+# Pinned exactly: python-aidot-cameras ships several releases a week. Upgrade
+# on purpose, after reading its CHANGELOG.
+python-aidot-cameras[webrtc]==1.5.9
+aiohttp>=3.9

@@ -1,6 +1,6 @@
-"""Health file written by main_lib.py, and the check Docker runs against it.
+"""Health file written by main.py, and the check Docker runs against it.
 
-main_lib's status loop rewrites HEALTH_FILE once a minute. `python -m
+main's status loop rewrites HEALTH_FILE once a minute. `python -m
 camrec.health` (the image's HEALTHCHECK) fails when that file is stale --
 the event loop is stuck or the process is wedged -- or when any camera's
 snapshot ffmpeg has been down longer than HEALTH_MAX_DOWN seconds: it reads
